@@ -76,7 +76,8 @@ server {
 EOF
   sudo ln -sfn /etc/nginx/sites-available/opencloud /etc/nginx/sites-enabled/opencloud
   sudo nginx -t
-  sudo systemctl reload nginx
+  # the runner installs Nginx without starting it
+  sudo systemctl restart nginx
 fi
 
 log "Start OpenCloud ($(git log --oneline -1))"
@@ -111,9 +112,13 @@ log "Check the file"
 echo "the file is still there"
 
 log "Check that the OpenTalk API allows OpenCloud Web (CORS)"
-curl -fsSk -o /dev/null -D - -X OPTIONS -H "Origin: $OC_URL" -H "Access-Control-Request-Method: GET" \
-  -H "Access-Control-Request-Headers: authorization" https://talk-controller.opencloud.test/v1/users/me |
-  grep -i "^access-control-allow-origin: $OC_URL"
+cors() {
+  curl -sSk -o /dev/null -D - -X OPTIONS -H "Origin: $OC_URL" -H "Access-Control-Request-Method: GET" \
+    -H "Access-Control-Request-Headers: authorization" https://talk-controller.opencloud.test/v1/users/me
+}
+# the controller may still be starting
+for _ in $(seq 1 30); do grep -qi "^access-control-allow-origin: $OC_URL" < <(cors) && break; sleep 2; done
+cors | grep -i "^access-control-allow-origin: $OC_URL"
 
 failed=0
 for test in meetings invite; do
