@@ -214,8 +214,8 @@ configure() {
     env_default OPENTALK_GARAGE_RPC_SECRET "$(hex 32)"
     env_default OPENTALK_S3_ACCESS_KEY "GK$(hex 12)"
     env_default OPENTALK_S3_SECRET_KEY "$(hex 32)"
-    env_default OPENTALK_OIDC_ADAPTER_SECRET "$(hex 32)"
-    env_default OPENTALK_KEYCLOAK_CLIENT_SECRET "$(hex 32)"
+    if [ "$IDP_FILE" = opentalk/keycloak.yml ]; then env_default OPENTALK_KEYCLOAK_CLIENT_SECRET "$(hex 32)"
+    else env_default OPENTALK_OIDC_ADAPTER_SECRET "$(hex 32)"; fi
   fi
 
   files=(opentalk/opentalk.yml "$IDP_FILE" traefik/opentalk.yml)
@@ -333,7 +333,9 @@ main() {
   start
 
   say "Done: OpenTalk is ready"
-  note "Open https://$(env_get OC_DOMAIN) and sign in: \"Meetings\" is in the app menu, and the"
+  local port
+  port=$(env_get TRAEFIK_PORT_HTTPS)
+  note "Open https://$(env_get OC_DOMAIN)${port:+:$port} and sign in: \"Meetings\" is in the app menu, and the"
   note "meeting button in the top bar starts a meeting."
   note "Audio and video need $(media_ports) open to this server, besides 443: check the"
   note "firewall of your hosting provider or the port forwarding of your router."

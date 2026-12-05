@@ -1,0 +1,62 @@
+# Installs OpenTalk with opentalk/install.sh, as a user would, and runs the browser tests
+# (opentalk/tests/e2e.sh): into the opencloud-compose of opencloud-eu, and as an update of the
+# published branch opentalk-integration with OpenTalk installed.
+name: OpenTalk e2e
+
+on:
+  push:
+    branches: [opentalk-integration]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e (${{ matrix.from }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [new-install, update]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || '' }}
+          path: candidate
+          # the installer fetches the candidate as a branch, with its history
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install Playwright
+        run: |
+          npm install --silent --no-save --prefix "$RUNNER_TEMP/playwright" playwright@1.65.2
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Point the test domains to this machine
+        run: |
+          echo "127.0.0.1 cloud.opencloud.test talk.opencloud.test talk-controller.opencloud.test livekit.opencloud.test" |
+            sudo tee -a /etc/hosts
+      - name: Test
+        env:
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/playwright/node_modules/playwright
+          E2E_WORK: ${{ runner.temp }}/e2e
+          E2E_PUBLISHED: https://github.com/${{ github.repository }}
+        run: bash candidate/opentalk/tests/e2e.sh ${{ matrix.from }}
+      - name: Keep screenshots and logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.from }}
+          path: |
+            ${{ runner.temp }}/e2e/shots
+            ${{ runner.temp }}/e2e/compose.log
+          if-no-files-found: ignore

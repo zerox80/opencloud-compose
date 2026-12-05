@@ -1,0 +1,68 @@
+# Keeps opentalk-integration, the branch that opentalk/install.sh installs, up to date with the
+# opencloud-compose of opencloud-eu, which brings the new OpenCloud releases. Every day it merges
+# that into the branch ci/update and runs the e2e tests on it. Only when they pass does it move
+# opentalk-integration forward. When the merge or the tests fail, opentalk-integration stays as it
+# is, and GitHub emails the owner of the repository about the failed run.
+name: OpenTalk update
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opentalk-update
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.merge.outputs.changed }}
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: opentalk-integration
+          fetch-depth: 0
+      - name: Merge opencloud-compose of opencloud-eu
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q https://github.com/opencloud-eu/opencloud-compose main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "opentalk-integration has everything of opencloud-eu"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git merge -q --no-edit -m "chore: merge opencloud-compose of opencloud-eu" FETCH_HEAD
+          # the one-off containers of OpenTalk use the OpenCloud image of docker-compose.yml
+          version=$(sed -n 's/.*OC_DOCKER_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head -n 1)
+          sed -i "s/OC_DOCKER_TAG:-[^}]*}/OC_DOCKER_TAG:-$version}/g" opentalk/*.yml
+          git diff --quiet || git commit -qam "chore(opentalk): use OpenCloud $version"
+          git push -qf origin HEAD:refs/heads/ci/update
+          git log --oneline -5
+          echo "changed=true" >>"$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+  test:
+    needs: merge
+    if: needs.merge.outputs.changed == 'true'
+    uses: ./.github/workflows/opentalk-e2e.yml
+    with:
+      ref: ${{ needs.merge.outputs.sha }}
+
+  publish:
+    needs: [merge, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.merge.outputs.sha }}
+          fetch-depth: 0
+      - name: Move opentalk-integration forward
+        # fast-forward only: fails, and changes nothing, if the branch moved in the meantime
+        run: git push origin HEAD:refs/heads/opentalk-integration
