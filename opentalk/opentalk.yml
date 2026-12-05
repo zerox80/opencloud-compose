@@ -18,8 +18,10 @@
 services:
   opencloud:
     environment:
-      # used in config/opencloud/csp.yaml to allow embedding meetings in OpenCloud Web
+      # used in config/opencloud/csp.yaml to allow embedding meetings in OpenCloud Web, and calls
+      # of the Meetings app to the OpenTalk API
       OPENTALK_DOMAIN: ${OPENTALK_DOMAIN:-talk.opencloud.test}
+      OPENTALK_CONTROLLER_DOMAIN: ${OPENTALK_CONTROLLER_DOMAIN:-talk-controller.opencloud.test}
       # the OpenTalk controller logs in with an app token (opentalk-opencloud-init)
       PROXY_ENABLE_APP_AUTH: "true"
 
@@ -35,6 +37,8 @@ services:
     environment:
       RUST_LOG: ${OPENTALK_LOG_LEVEL:-info}
       OPENTALK_CTRL_FRONTEND__BASE_URL: https://${OPENTALK_DOMAIN:-talk.opencloud.test}${TRAEFIK_PORT_HTTPS:+:}${TRAEFIK_PORT_HTTPS:-}
+      # the meeting frontend and the Meetings app of OpenCloud Web call the API from their domains
+      OPENTALK_CTRL_HTTP__CORS__ALLOWED_ORIGIN: https://${OPENTALK_DOMAIN:-talk.opencloud.test}${TRAEFIK_PORT_HTTPS:+:}${TRAEFIK_PORT_HTTPS:-},https://${OC_DOMAIN:-cloud.opencloud.test}${TRAEFIK_PORT_HTTPS:+:}${TRAEFIK_PORT_HTTPS:-}
       OPENTALK_CTRL_DATABASE__URL: postgres://opentalk:${OPENTALK_DB_PASSWORD:-opentalk}@opentalk-postgres:5432/opentalk
       OPENTALK_CTRL_MINIO__ACCESS_KEY: ${OPENTALK_S3_ACCESS_KEY:-GK0b9f7e6d5c4b3a291807f6e5}
       OPENTALK_CTRL_MINIO__SECRET_KEY: ${OPENTALK_S3_SECRET_KEY:-5d0c3e1f9b8a7d6c5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d}

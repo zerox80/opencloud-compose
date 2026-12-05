@@ -8,13 +8,18 @@
 #
 #   bash opentalk/install.sh --remove
 #
+# It sets up the reverse proxy for the OpenTalk domains: the Traefik of opencloud-compose, or Nginx on
+# the server with certificates of Let's Encrypt (certbot). With another proxy, it tells you what to
+# route.
+#
 # It asks only what it cannot work out itself. With OPENTALK_YES=1, or without a terminal, it asks
 # nothing and takes the defaults; the OpenCloud admin password then comes from
 # OPENTALK_OPENCLOUD_ADMIN_PASSWORD or from INITIAL_ADMIN_PASSWORD in .env.
 #
 # For testing: OPENTALK_REPO and OPENTALK_BRANCH name another source (a URL or a local git
-# repository), and OPENTALK_COMPOSE_EXTRA adds more compose files after the OpenTalk ones, separated
-# by colons, e.g. opentalk/dev-ca.yml.
+# repository), OPENTALK_COMPOSE_EXTRA adds more compose files after the OpenTalk ones, separated by
+# colons, e.g. opentalk/dev-ca.yml, and OPENTALK_NGINX_CERT and OPENTALK_NGINX_KEY give Nginx a
+# certificate instead of getting one from Let's Encrypt.
 set -euo pipefail
 
 REPO="${OPENTALK_REPO:-https://github.com/zerox80/opencloud-compose}"
@@ -95,8 +100,12 @@ preflight() {
 
   [ -n "$(env_get COMPOSE_FILE)" ] ||
     die "COMPOSE_FILE is not set in .env. Set it to the files you start OpenCloud with (see README.md), then run this again."
-  has_file traefik/opencloud.yml ||
-    die "This sets OpenTalk up behind the Traefik of opencloud-compose (traefik/opencloud.yml), which your OpenCloud does not use. For other reverse proxies, see opentalk/README.md."
+  # the reverse proxy in front of OpenCloud
+  if has_file traefik/opencloud.yml; then PROXY=traefik
+  elif command -v nginx >/dev/null 2>&1 && [ -d /etc/nginx ]; then PROXY=nginx
+  else PROXY=other; fi
+  [ "$PROXY" != nginx ] || [ "$(id -u)" = 0 ] ||
+    die "OpenTalk sets up the Nginx of this server, which needs root. Run the command with sudo in front of bash: ... | sudo bash"
   ! has_file idm/external-idp.yml ||
     die "OpenTalk works with the built-in sign-in of OpenCloud and with Keycloak (idm/ldap-keycloak.yml), not with an external identity provider yet."
   if has_file idm/ldap-keycloak.yml; then IDP_FILE=opentalk/keycloak.yml; else IDP_FILE=opentalk/builtin-idp.yml; fi
@@ -142,11 +151,22 @@ get_files_archive() {
     rm -rf "$path"; mkdir -p "$(dirname "$path")"; cp -R "$tmp/$path" "$path"
   done
   cp "$tmp/traefik/opentalk.yml" "$tmp/traefik/opentalk-meeting-notes.yml" traefik/
+  cp "$tmp/external-proxy/opentalk.yml" "$tmp/external-proxy/opentalk-meeting-notes.yml" external-proxy/
   if ! grep -q 'OPENTALK_DOMAIN' config/opencloud/csp.yaml; then
     awk '{ print }
       /^[[:space:]]*frame-src:/ && !done {
         print "    # OpenTalk meetings embedded in OpenCloud Web"
         print "    - '\''https://${OPENTALK_DOMAIN|talk.opencloud.test}${TRAEFIK_PORT_HTTPS}/'\''"
+        done = 1
+      }' config/opencloud/csp.yaml >config/opencloud/csp.yaml.opentalk-tmp
+    cat config/opencloud/csp.yaml.opentalk-tmp >config/opencloud/csp.yaml
+    rm -f config/opencloud/csp.yaml.opentalk-tmp
+  fi
+  if ! grep -q 'OPENTALK_CONTROLLER_DOMAIN' config/opencloud/csp.yaml; then
+    awk '{ print }
+      /^[[:space:]]*connect-src:/ && !done {
+        print "    # the OpenTalk API, for the Meetings app"
+        print "    - '\''https://${OPENTALK_CONTROLLER_DOMAIN|talk-controller.opencloud.test}${TRAEFIK_PORT_HTTPS}/'\''"
         done = 1
       }' config/opencloud/csp.yaml >config/opencloud/csp.yaml.opentalk-tmp
     cat config/opencloud/csp.yaml.opentalk-tmp >config/opencloud/csp.yaml
@@ -163,7 +183,7 @@ get_files() {
 }
 
 configure() {
-  local oc_domain base talk controller livekit ip files extra f
+  local oc_domain base talk controller livekit ip files extra f proxy_dir port
   oc_domain=$(env_get OC_DOMAIN); oc_domain=${oc_domain:-cloud.opencloud.test}
   base=$oc_domain
   case "$oc_domain" in *.*.*) base=${oc_domain#*.} ;; esac
@@ -182,9 +202,12 @@ configure() {
     env_set OPENTALK_DOMAIN "$talk"
     env_set OPENTALK_CONTROLLER_DOMAIN "$controller"
     env_set OPENTALK_LIVEKIT_DOMAIN "$livekit"
-    # the Meetings app guesses talk.<domain of OpenCloud without its first label>
-    if [ "$talk" != "talk.$base" ] && ! grep -q '^opentalk:' config/opencloud/apps.yaml; then
-      printf 'opentalk:\n  config:\n    frontendUrl: https://%s\n' "$talk" >>config/opencloud/apps.yaml
+    # the Meetings app guesses talk. and talk-controller.<domain of OpenCloud without its first label>
+    if { [ "$talk" != "talk.$base" ] || [ "$controller" != "talk-controller.$base" ]; } &&
+      ! grep -q '^opentalk:' config/opencloud/apps.yaml; then
+      port=$(env_get TRAEFIK_PORT_HTTPS)
+      printf 'opentalk:\n  config:\n    frontendUrl: https://%s\n    apiUrl: https://%s\n' \
+        "$talk${port:+:$port}" "$controller${port:+:$port}" >>config/opencloud/apps.yaml
     fi
 
     say "Shared meeting notes"
@@ -218,10 +241,12 @@ configure() {
     else env_default OPENTALK_OIDC_ADAPTER_SECRET "$(hex 32)"; fi
   fi
 
-  files=(opentalk/opentalk.yml "$IDP_FILE" traefik/opentalk.yml)
+  proxy_dir=external-proxy
+  [ "$PROXY" != traefik ] || proxy_dir=traefik
+  files=(opentalk/opentalk.yml "$IDP_FILE" "$proxy_dir/opentalk.yml")
   if [ -n "$(env_get OPENTALK_PAD_DOMAIN)" ]; then
     env_default OPENTALK_PAD_API_KEY "$(hex 32)"
-    files+=(opentalk/meeting-notes.yml traefik/opentalk-meeting-notes.yml)
+    files+=(opentalk/meeting-notes.yml "$proxy_dir/opentalk-meeting-notes.yml")
   fi
   IFS=: read -r -a extra <<<"${OPENTALK_COMPOSE_EXTRA:-}"
   for f in "${files[@]}" "${extra[@]}"; do
@@ -271,6 +296,176 @@ media_ports() {
   printf '%s/tcp and %s-%s/udp' "${tcp:-7881}" "${udp_start:-50000}" "${udp_end:-50200}"
 }
 
+# OpenTalk domains and the local ports their containers listen on (external-proxy/opentalk*.yml)
+routes() {
+  local pad
+  printf '%s %s\n' "$(env_get OPENTALK_DOMAIN)" "$(env_get OPENTALK_FRONTEND_PORT)" \
+    "$(env_get OPENTALK_CONTROLLER_DOMAIN)" "$(env_get OPENTALK_CONTROLLER_PORT)" \
+    "$(env_get OPENTALK_LIVEKIT_DOMAIN)" "$(env_get OPENTALK_LIVEKIT_PORT)" |
+    awk 'NR == 1 && $2 == "" { $2 = 9310 } NR == 2 && $2 == "" { $2 = 9311 } NR == 3 && $2 == "" { $2 = 9312 } { print }'
+  pad=$(env_get OPENTALK_PAD_DOMAIN)
+  [ -z "$pad" ] || printf '%s %s\n' "$pad" "$(p=$(env_get OPENTALK_PAD_PORT); echo "${p:-9313}")"
+}
+
+NGINX_MARKER="# Written by opentalk/install.sh"
+NGINX_ACME=/var/lib/opentalk/acme
+nginx_paths() {
+  if [ -d /etc/nginx/sites-enabled ] && grep -qs 'sites-enabled' /etc/nginx/nginx.conf; then
+    NGINX_SITE=/etc/nginx/sites-available/opentalk.conf NGINX_LINK=/etc/nginx/sites-enabled/opentalk.conf
+  else
+    NGINX_SITE=/etc/nginx/conf.d/opentalk.conf NGINX_LINK=
+  fi
+}
+
+# the server blocks of the OpenTalk domains: port 80 only, or with HTTPS when given a certificate
+nginx_config() {
+  local cert=${1:-} key=${2:-} v6='' h2='' version domain port
+  # listen on IPv6 and use HTTP/2 like the rest of the Nginx config
+  if grep -qE '^[[:space:]]*listen[[:space:]]+\[::\]' < <(nginx -T 2>/dev/null); then v6=1; fi
+  version=$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9][0-9.]*\).*|\1|p')
+  if [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then h2=1; fi
+
+  cat <<EOF
+$NGINX_MARKER for the OpenTalk video meetings of the OpenCloud in
+# $(pwd -P)
+# Running it again overwrites this file, and --remove deletes it.
+
+map \$http_upgrade \$opentalk_connection_upgrade {
+    default upgrade;
+    '' close;
+}
+EOF
+  while read -r domain port; do
+    cat <<EOF
+
+server {
+    listen 80;
+${v6:+    listen [::]:80;
+}    server_name $domain;
+    location /.well-known/acme-challenge/ {
+        root $NGINX_ACME;
+    }
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
+EOF
+    [ -n "$cert" ] || continue
+    cat <<EOF
+
+server {
+    listen 443 ssl;
+${v6:+    listen [::]:443 ssl;
+}${h2:+    http2 on;
+}    server_name $domain;
+    ssl_certificate $cert;
+    ssl_certificate_key $key;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 100m;
+
+    location / {
+        proxy_pass http://127.0.0.1:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$opentalk_connection_upgrade;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+EOF
+  done < <(routes)
+}
+
+nginx_reload() {
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
+    systemctl reload nginx
+  else
+    nginx -s reload
+  fi
+}
+
+# writes the config file and reloads Nginx; puts the old file back if Nginx rejects the new one
+nginx_apply() {
+  local old='' output
+  [ ! -f "$NGINX_SITE" ] || old=$(cat "$NGINX_SITE")
+  mkdir -p "$(dirname "$NGINX_SITE")"
+  printf '%s\n' "$1" >"$NGINX_SITE"
+  [ -z "$NGINX_LINK" ] || ln -sfn "$NGINX_SITE" "$NGINX_LINK"
+  if ! output=$(nginx -t 2>&1); then
+    if [ -n "$old" ]; then printf '%s\n' "$old" >"$NGINX_SITE"
+    else rm -f "$NGINX_SITE" ${NGINX_LINK:+"$NGINX_LINK"}; fi
+    printf '%s\n' "$output" >&2
+    die "Nginx does not accept the OpenTalk config (messages above). Nginx was not changed."
+  fi
+  nginx_reload || die "Reloading Nginx failed. Check: nginx -t; systemctl status nginx"
+}
+
+# Let's Encrypt certificate for the OpenTalk domains, renewed by certbot. Prints nothing; sets CERT
+# and KEY.
+nginx_certificate() {
+  local domain args=() issue=''
+  if [ -n "${OPENTALK_NGINX_CERT:-}" ]; then
+    CERT=$OPENTALK_NGINX_CERT KEY=${OPENTALK_NGINX_KEY:?OPENTALK_NGINX_KEY is missing}
+    return 0
+  fi
+  CERT=/etc/letsencrypt/live/opentalk/fullchain.pem KEY=/etc/letsencrypt/live/opentalk/privkey.pem
+  while read -r domain _; do
+    args+=(-d "$domain")
+    [ -f "$CERT" ] && grep -qE "DNS:$domain(,|\$)" < <(openssl x509 -noout -ext subjectAltName -in "$CERT" 2>/dev/null) ||
+      issue=1
+  done < <(routes)
+  [ -n "$issue" ] || return 0
+
+  say "Getting certificates for the OpenTalk domains (Let's Encrypt)"
+  if ! command -v certbot >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then apt-get install -y -q certbot >/dev/null
+    elif command -v dnf >/dev/null 2>&1; then dnf install -y -q certbot >/dev/null
+    fi
+    command -v certbot >/dev/null 2>&1 || die "certbot is missing: install it first, then run this again."
+  fi
+  mkdir -p "$NGINX_ACME"
+  nginx_apply "$(nginx_config)"
+  # certbot asks its own questions when it is used for the first time (email address, terms)
+  if [ -n "$INTERACTIVE" ]; then
+    certbot certonly --webroot -w "$NGINX_ACME" --cert-name opentalk "${args[@]}" \
+      --keep-until-expiring --deploy-hook 'nginx -s reload' </dev/tty >&2
+  else
+    certbot certonly --non-interactive --webroot -w "$NGINX_ACME" --cert-name opentalk "${args[@]}" \
+      --keep-until-expiring --deploy-hook 'nginx -s reload' </dev/null >&2
+  fi
+}
+
+setup_nginx() {
+  nginx_paths
+  if [ -f "$NGINX_SITE" ] && ! grep -qF "$NGINX_MARKER" "$NGINX_SITE"; then
+    die "$NGINX_SITE exists and was not written by OpenTalk. Rename it, then run this again."
+  fi
+  say "Setting up Nginx for the OpenTalk domains ($NGINX_SITE)"
+  if ! nginx_certificate; then
+    cp -p "$ENV_BACKUP" .env
+    warn "No certificates for the OpenTalk domains. Do their DNS records point to this server, and is"
+    warn "port 80 open? OpenTalk was not started, OpenCloud runs as before."
+    die "Run the command again when that is fixed."
+  fi
+  nginx_apply "$(nginx_config "$CERT" "$KEY")"
+}
+
+remove_nginx() {
+  nginx_paths
+  [ -f "$NGINX_SITE" ] && grep -qF "$NGINX_MARKER" "$NGINX_SITE" || return 0
+  [ "$(id -u)" = 0 ] || { warn "Not removed, needs root: $NGINX_SITE"; return 0; }
+  rm -f "$NGINX_SITE" ${NGINX_LINK:+"$NGINX_LINK"}
+  if ! nginx -t >/dev/null 2>&1 || ! nginx_reload; then warn "Reloading Nginx failed. Check: nginx -t"; fi
+  if command -v certbot >/dev/null 2>&1 && [ -d /etc/letsencrypt/live/opentalk ]; then
+    certbot delete --non-interactive --cert-name opentalk >/dev/null 2>&1 || true
+  fi
+  note "Removed the Nginx config of OpenTalk and its certificate."
+}
+
 start() {
   say "Downloading and starting (the first time takes a few minutes)"
   compose pull --quiet --ignore-buildable 2>/dev/null || compose pull --quiet || true
@@ -296,13 +491,14 @@ start() {
 
 remove() {
   local files
-  files=$(env_get COMPOSE_FILE | tr ':' '\n' | grep -vE '^(opentalk/|traefik/opentalk)' | paste -sd: -)
+  files=$(env_get COMPOSE_FILE | tr ':' '\n' | grep -vE '^(opentalk/|(traefik|external-proxy)/opentalk)' | paste -sd: -)
   say "Removing OpenTalk"
   compose exec -T opencloud sh -c \
     'f=/etc/opencloud/idp.yaml; ! grep -q "^# Written by opentalk-idp-clients" "$f" 2>/dev/null || rm -f "$f"' || true
   cp -p .env ".env.backup-$(date +%Y%m%d-%H%M%S)"
   env_set COMPOSE_FILE "$files"
   compose up -d --remove-orphans
+  [ "$PROXY" != nginx ] || remove_nginx
   say "OpenTalk is removed"
   note "OpenCloud runs as before. Kept, in case you add OpenTalk again: its settings in .env, the"
   note "volumes ${PROJECT}_opentalk-* and the OpenCloud account \"opentalk\" with the meeting folders."
@@ -325,18 +521,24 @@ main() {
   fi
   yes_no "Continue?" Y || die "Stopped. Nothing was changed."
 
-  cp -p .env ".env.backup-$(date +%Y%m%d-%H%M%S)"
+  ENV_BACKUP=".env.backup-$(date +%Y%m%d-%H%M%S)"
+  cp -p .env "$ENV_BACKUP"
   get_files
   configure
   check_dns
   admin_login
+  [ "$PROXY" != nginx ] || setup_nginx
   start
 
   say "Done: OpenTalk is ready"
-  local port
+  local port domain
   port=$(env_get TRAEFIK_PORT_HTTPS)
   note "Open https://$(env_get OC_DOMAIN)${port:+:$port} and sign in: \"Meetings\" is in the app menu, and the"
   note "meeting button in the top bar starts a meeting."
+  if [ "$PROXY" = other ]; then
+    note "Route these domains in your reverse proxy to this server, with websockets:"
+    while read -r domain port; do note "  https://$domain -> http://127.0.0.1:$port"; done < <(routes)
+  fi
   note "Audio and video need $(media_ports) open to this server, besides 443: check the"
   note "firewall of your hosting provider or the port forwarding of your router."
   note "To update later, run the same command again."

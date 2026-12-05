@@ -23,19 +23,12 @@ services:
   opentalk-controller:
     labels:
       - "traefik.enable=true"
-      # API and signaling websocket for the meeting frontend
+      # API and signaling websocket for the meeting frontend and the Meetings app
       - "traefik.http.routers.opentalk-controller.entrypoints=https"
       - "traefik.http.routers.opentalk-controller.rule=Host(`${OPENTALK_CONTROLLER_DOMAIN:-talk-controller.opencloud.test}`)"
       - "traefik.http.routers.opentalk-controller.${TRAEFIK_SERVICES_TLS_CONFIG}"
       - "traefik.http.routers.opentalk-controller.service=opentalk-controller"
       - "traefik.http.routers.opentalk-controller.middlewares=hsts-header"
-      # the same API on the OpenCloud domain, so OpenCloud Web reaches it without CORS
-      - "traefik.http.routers.opentalk-api.entrypoints=https"
-      - "traefik.http.routers.opentalk-api.rule=Host(`${OC_DOMAIN:-cloud.opencloud.test}`) && PathPrefix(`/opentalk-api/`)"
-      - "traefik.http.routers.opentalk-api.${TRAEFIK_SERVICES_TLS_CONFIG}"
-      - "traefik.http.routers.opentalk-api.service=opentalk-controller"
-      - "traefik.http.routers.opentalk-api.middlewares=opentalk-api-strip,hsts-header"
-      - "traefik.http.middlewares.opentalk-api-strip.stripprefix.prefixes=/opentalk-api"
       - "traefik.http.services.opentalk-controller.loadbalancer.server.port=11311"
 
   opentalk-livekit:

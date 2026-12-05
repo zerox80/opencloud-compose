@@ -10,6 +10,8 @@ directives:
     - 'https://${IDP_DOMAIN|keycloak.opencloud.test}${TRAEFIK_PORT_HTTPS}/'
     - 'https://${COLLABORA_DOMAIN|collabora.opencloud.test}${TRAEFIK_PORT_HTTPS}/'
     - 'https://update.opencloud.eu/'
+    # the OpenTalk API, for the Meetings app
+    - 'https://${OPENTALK_CONTROLLER_DOMAIN|talk-controller.opencloud.test}${TRAEFIK_PORT_HTTPS}/'
     - 'https://tile.openstreetmap.org/'
   default-src:
     - '''none'''
