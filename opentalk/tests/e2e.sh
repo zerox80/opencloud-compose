@@ -130,6 +130,8 @@ if [ "$FROM" = nginx ]; then
   log "Remove OpenTalk"
   sudo bash "$CANDIDATE/opentalk/install.sh" --remove
   [ ! -e /etc/nginx/sites-enabled/opentalk.conf ] && [ ! -e /etc/nginx/sites-available/opentalk.conf ]
+  # OpenCloud restarts without OpenTalk
+  for _ in $(seq 1 60); do curl -fsSk "$OC_URL/status.php" >/dev/null && token >/dev/null && break; sleep 2; done
   [ "$(dav "$OC_URL/remote.php/webdav/Project%20Alpha/keep-me.txt")" = "kept by the update" ]
   [ -z "$(docker ps -aq --filter label=com.docker.compose.project=e2e --filter label=com.docker.compose.service=opentalk-controller)" ]
   echo "OpenTalk and its Nginx config are gone, OpenCloud and the file are there"

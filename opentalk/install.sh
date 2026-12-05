@@ -114,29 +114,74 @@ preflight() {
   [ -n "$PROJECT" ] || die "docker compose config fails in this folder. Fix that first: OpenCloud would not start either."
 }
 
+STASH_MESSAGE="your changes, saved by opentalk/install.sh"
 get_files_git() {
   say "Getting OpenTalk ($REPO, $BRANCH)"
   if g remote get-url opentalk >/dev/null 2>&1; then g remote set-url opentalk "$REPO"
   else g remote add opentalk "$REPO"; fi
   [ "$(g rev-parse --is-shallow-repository)" != true ] || g fetch -q --unshallow || true
   g fetch -q opentalk "$BRANCH" || die "Cannot download $REPO."
-  local target="opentalk/$BRANCH" stashed=
-  if ! g diff --quiet HEAD --; then
-    g stash push -q -m "your changes, saved by opentalk/install.sh" && stashed=1
+  local target="opentalk/$BRANCH" stashed='' kept f
+  # changes saved by an earlier run that stopped half-way
+  if g diff --quiet HEAD -- && grep -qF "$STASH_MESSAGE" < <(g stash list -n 1 2>/dev/null); then
+    g stash pop -q 2>/dev/null || g reset -q --hard HEAD
   fi
+  # Your own changes to files of opencloud-compose are kept. When the new version changes the same
+  # lines, stop before changing anything.
+  local clash='' tmp
+  tmp=$(mktemp -d)
+  while IFS= read -r f; do
+    if g diff --quiet HEAD "$target" -- "$f"; then continue; fi
+    if [ -f "$f" ] && g show "HEAD:$f" >"$tmp/base" 2>/dev/null && g show "$target:$f" >"$tmp/new" 2>/dev/null &&
+      git merge-file -q -p "$f" "$tmp/base" "$tmp/new" >/dev/null 2>&1; then
+      continue
+    fi
+    clash+="      $f"$'\n'
+  done < <(g diff --name-only HEAD --)
+  rm -rf "$tmp"
+  if [ -n "$clash" ]; then
+    warn "You changed these files of opencloud-compose, and the new version changes the same lines:"
+    printf '%s' "$clash" >&2
+    note "Nothing was changed. Move your settings to docker-compose.override.yml, or undo your"
+    note "changes (see: git diff), then run this again."
+    exit 1
+  fi
+  if ! g diff --quiet HEAD --; then
+    g stash push -q -m "$STASH_MESSAGE" && stashed=1
+  fi
+  # Files you added yourself that opencloud-compose has by now too, e.g. weboffice/euro-office.yml:
+  # set aside for the switch, then put back as they were.
+  kept=$(mktemp -d)
+  while IFS= read -r f; do
+    if g cat-file -e "$target:$f" 2>/dev/null; then
+      mkdir -p "$kept/$(dirname "$f")"
+      mv "$f" "$kept/$f"
+    fi
+  done < <(g ls-files --others --exclude-standard)
+  put_back() {
+    cp -Rp "$kept/." .
+    rm -rf "$kept"
+  }
+
   if g merge-base --is-ancestor HEAD "$target" 2>/dev/null; then
-    g checkout -q -B "$BRANCH" "$target"
+    if ! g checkout -q -B "$BRANCH" "$target"; then
+      put_back
+      [ -z "$stashed" ] || g stash pop -q || true
+      die "Switching to OpenTalk failed (messages above). Nothing was changed."
+    fi
     g branch -q --set-upstream-to="$target" "$BRANCH"
   elif ! g -c user.name="opentalk/install.sh" -c user.email="install@opentalk.invalid" \
     merge -q --no-edit "$target" >/dev/null; then
     g merge --abort || true
+    put_back
     [ -z "$stashed" ] || g stash pop -q || true
     die "Your opencloud-compose has changes that clash with OpenTalk. Nothing was changed. See opentalk/README.md to add OpenTalk by hand."
   fi
   if [ -n "$stashed" ] && ! g stash pop -q 2>/dev/null; then
     g reset -q --hard HEAD
-    warn "Your own changes to files of opencloud-compose clash with OpenTalk's. They are saved: g stash list"
+    warn "Your own changes to files of opencloud-compose clash with OpenTalk's. They are saved: git stash list"
   fi
+  put_back
 }
 
 get_files_archive() {
@@ -296,6 +341,32 @@ media_ports() {
   printf '%s/tcp and %s-%s/udp' "${tcp:-7881}" "${udp_start:-50000}" "${udp_end:-50200}"
 }
 
+# stops when another program or container uses a port that OpenTalk needs
+check_ports() {
+  command -v ss >/dev/null 2>&1 || return 0
+  # a running OpenTalk holds them itself
+  [ -z "$(compose ps -q opentalk-livekit 2>/dev/null)" ] || return 0
+  local tcp udp_start udp_end port ports=() taken=()
+  tcp=$(env_get OPENTALK_LIVEKIT_TCP_PORT); ports=("${tcp:-7881}")
+  udp_start=$(env_get OPENTALK_LIVEKIT_UDP_PORT_START); udp_start=${udp_start:-50000}
+  udp_end=$(env_get OPENTALK_LIVEKIT_UDP_PORT_END); udp_end=${udp_end:-50200}
+  # the local ports Nginx or another proxy forwards to
+  [ "$PROXY" = traefik ] || while read -r _ port; do ports+=("$port"); done < <(routes)
+  for port in "${ports[@]}"; do
+    if grep -q . < <(ss -Htln "sport = :$port" 2>/dev/null); then taken+=("$port/tcp"); fi
+  done
+  if ss -Huln 2>/dev/null | awk -v a="$udp_start" -v b="$udp_end" \
+    '{ n = split($4, x, ":"); p = x[n] + 0 } p >= a && p <= b { found = 1 } END { exit !found }'; then
+    taken+=("$udp_start-$udp_end/udp")
+  fi
+  [ ${#taken[@]} -gt 0 ] || return 0
+  cp -p "$ENV_BACKUP" .env
+  warn "OpenTalk needs ports that something else on this server uses: ${taken[*]}"
+  "$ENGINE" ps --format '{{.Names}}: {{.Ports}}' 2>/dev/null |
+    grep -E "(:|-)($(printf '%s|' "${taken[@]%%[/-]*}" | sed 's/|$//'))\b" | sed 's/^/      /' >&2 || true
+  die "Stop that, or set other ports in .env (OPENTALK_LIVEKIT_TCP_PORT, OPENTALK_LIVEKIT_UDP_PORT_START and _END), then run this again. OpenCloud runs as before."
+}
+
 # OpenTalk domains and the local ports their containers listen on (external-proxy/opentalk*.yml)
 routes() {
   local pad
@@ -439,10 +510,32 @@ nginx_certificate() {
   fi
 }
 
+# "domain file" for each OpenTalk domain that another Nginx config file serves
+nginx_taken() {
+  nginx -T 2>/dev/null | awk -v own="$NGINX_SITE" -v link="$NGINX_LINK" \
+    -v domains="$(routes | awk '{ print $1 }' | paste -sd' ' -)" '
+    BEGIN { n = split(domains, d, " ") }
+    /^# configuration file / { file = $4; sub(/:$/, "", file); next }
+    file != own && file != link && $1 == "server_name" {
+      for (i = 2; i <= NF && $i !~ /^#/; i++) {
+        name = $i; sub(/;.*/, "", name)
+        for (j = 1; j <= n; j++) if (name == d[j]) print d[j], file
+      }
+    }' | sort -u
+}
+
 setup_nginx() {
+  local taken domain file
   nginx_paths
   if [ -f "$NGINX_SITE" ] && ! grep -qF "$NGINX_MARKER" "$NGINX_SITE"; then
     die "$NGINX_SITE exists and was not written by OpenTalk. Rename it, then run this again."
+  fi
+  taken=$(nginx_taken)
+  if [ -n "$taken" ]; then
+    cp -p "$ENV_BACKUP" .env
+    warn "Other sites of your Nginx use domain names that OpenTalk needs:"
+    while read -r domain file; do note "  $domain in $file"; done <<<"$taken"
+    die "Disable those sites, or use other domain names for OpenTalk, then run this again. OpenCloud runs as before."
   fi
   say "Setting up Nginx for the OpenTalk domains ($NGINX_SITE)"
   if ! nginx_certificate; then
@@ -525,6 +618,7 @@ main() {
   cp -p .env "$ENV_BACKUP"
   get_files
   configure
+  check_ports
   check_dns
   admin_login
   [ "$PROXY" != nginx ] || setup_nginx
