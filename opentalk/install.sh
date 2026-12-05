@@ -86,6 +86,8 @@ compose() { "$ENGINE" compose "$@" </dev/null; }
 g() { git -c safe.directory="$(pwd -P)" "$@"; }
 volume_exists() { "$ENGINE" volume inspect "${PROJECT}_$1" >/dev/null 2>&1; }
 ipv4_of() { getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }' || true; }
+# OpenCloud reads the apps in config/opencloud/apps only when it starts
+apps_state() { { find config/opencloud/apps -type f -exec cksum {} + 2>/dev/null || true; } | sort | cksum; }
 has_file() { case ":$(env_get COMPOSE_FILE):" in *":$1:"*) return 0 ;; *) return 1 ;; esac; }
 
 preflight() {
@@ -562,6 +564,8 @@ remove_nginx() {
 start() {
   say "Downloading and starting (the first time takes a few minutes)"
   compose pull --quiet --ignore-buildable 2>/dev/null || compose pull --quiet || true
+  local running
+  running=$(compose ps -q opencloud 2>/dev/null | head -n 1) || true
   compose up -d || die "Starting failed. The messages above tell why."
 
   local id state
@@ -579,6 +583,17 @@ start() {
   [ "$state" = "exited 0" ] || die "OpenTalk did not finish starting. See: $ENGINE compose logs opentalk-opencloud-init"
   if grep -q 'keeping your own' < <(compose logs --no-log-prefix opentalk-idp-clients 2>/dev/null); then
     warn "Your OpenCloud has its own config/idp.yaml. Add the client OtFrontend of config/opentalk/idp-clients.yaml to it, or sign-in to meetings fails."
+  fi
+  # A new Meetings app needs a restart, unless OpenCloud was just started or recreated anyway.
+  if [ -n "$running" ] && [ "$running" = "$(compose ps -q opencloud 2>/dev/null | head -n 1)" ] &&
+    [ "$APPS_BEFORE" != "$(apps_state)" ]; then
+    say "Restarting OpenCloud for the new Meetings app (about a minute)"
+    compose restart opencloud || die "Restarting OpenCloud failed. Run: $ENGINE compose restart opencloud"
+    for _ in $(seq 1 60); do
+      compose exec -T opencloud opencloud proxy health >/dev/null 2>&1 && return
+      sleep 2
+    done
+    warn "OpenCloud is still starting. See: $ENGINE compose logs opencloud"
   fi
 }
 
@@ -616,6 +631,7 @@ main() {
 
   ENV_BACKUP=".env.backup-$(date +%Y%m%d-%H%M%S)"
   cp -p .env "$ENV_BACKUP"
+  APPS_BEFORE=$(apps_state)
   get_files
   configure
   check_ports
