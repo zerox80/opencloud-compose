@@ -86,6 +86,12 @@ compose() { "$ENGINE" compose "$@" </dev/null; }
 g() { git -c safe.directory="$(pwd -P)" "$@"; }
 volume_exists() { "$ENGINE" volume inspect "${PROJECT}_$1" >/dev/null 2>&1; }
 ipv4_of() { getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }' || true; }
+ipv4s_of() { getent ahostsv4 "$1" 2>/dev/null | awk '{ print $1 }' | sort -u || true; }
+# the addresses of this server: of its network interfaces, and the one set for audio and video
+own_ips() {
+  ip -4 -o addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' || true
+  env_get OPENTALK_LIVEKIT_NODE_IP
+}
 # OpenCloud reads the apps in config/opencloud/apps only when it starts
 apps_state() { { find config/opencloud/apps -type f -exec cksum {} + 2>/dev/null || true; } | sort | cksum; }
 has_file() { case ":$(env_get COMPOSE_FILE):" in *":$1:"*) return 0 ;; *) return 1 ;; esac; }
@@ -304,16 +310,26 @@ configure() {
 }
 
 check_dns() {
-  local domain ip missing=()
+  local domain ip ips found server missing=()
+  # Behind a CDN the OpenCloud domain has the addresses of the CDN, not the one of this server. So a
+  # name is right when it points to either of them.
+  server=" $(ipv4s_of "$(env_get OC_DOMAIN)" | tr '\n' ' ') $(own_ips | tr '\n' ' ') "
   for domain in "$(env_get OPENTALK_DOMAIN)" "$(env_get OPENTALK_CONTROLLER_DOMAIN)" \
     "$(env_get OPENTALK_LIVEKIT_DOMAIN)" "$(env_get OPENTALK_PAD_DOMAIN)"; do
     [ -n "$domain" ] || continue
-    ip=$(ipv4_of "$domain")
-    [ -n "$ip" ] && { [ -z "$OC_DOMAIN_IP" ] || [ "$ip" = "$OC_DOMAIN_IP" ]; } || missing+=("$domain")
+    ips=$(ipv4s_of "$domain")
+    found=
+    # an OpenCloud domain without an address, e.g. in a test setup: any address will do
+    [ -z "$ips" ] || [ -n "$OC_DOMAIN_IP" ] || found=1
+    for ip in $ips; do
+      case "$server" in *" $ip "*) found=1 ;; esac
+    done
+    [ -n "$found" ] || missing+=("$domain")
   done
   [ ${#missing[@]} -gt 0 ] || return 0
+  ip=$(env_get OPENTALK_LIVEKIT_NODE_IP); ip=${ip:-$OC_DOMAIN_IP}
   say "DNS records missing"
-  note "Point these names to this server, like $(env_get OC_DOMAIN)${OC_DOMAIN_IP:+ ($OC_DOMAIN_IP)}:"
+  note "Point these names to this server${ip:+ ($ip)}:"
   for domain in "${missing[@]}"; do note "  $domain"; done
   note "Until then, their certificates cannot be issued and meetings do not open."
   yes_no "Continue anyway?" Y || die "Stopped. Run the command again when the DNS records are there."
