@@ -69,7 +69,7 @@ services:
   # lobby, uses the language of OpenCloud and tells OpenCloud Web when the user leaves. The tag names
   # the tested commit of that branch. opentalk/frontend-source.yml builds it instead.
   opentalk-frontend:
-    image: ${OPENTALK_FRONTEND_DOCKER_IMAGE:-ghcr.io/zerox80/opentalk-web-frontend}:${OPENTALK_FRONTEND_DOCKER_TAG:-v2.10.4-opencloud-af88d750f33c9251b9053e9413c2b53931769ba8}
+    image: ${OPENTALK_FRONTEND_DOCKER_IMAGE:-ghcr.io/zerox80/opentalk-web-frontend}:${OPENTALK_FRONTEND_DOCKER_TAG:-v2.10.4-opencloud-a1d9edc6072d1d33198c511c2f1f8a017983aad7}
     networks:
       opencloud-net:
     environment:
