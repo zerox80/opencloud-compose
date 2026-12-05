@@ -1,0 +1,7 @@
+{
+  "name": "opentalk",
+  "version": "0.1.0",
+  "description": "OpenTalk video meetings in OpenCloud Web",
+  "license": "AGPL-3.0",
+  "entrypoint": "js/remoteEntry-Bk3uOtvn.mjs"
+}

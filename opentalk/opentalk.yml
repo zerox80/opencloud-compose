@@ -60,8 +60,11 @@ services:
       driver: ${LOG_DRIVER:-local}
     restart: always
 
+  # The OpenTalk frontend with the changes for meetings in OpenCloud Web (branch opentalk-integration
+  # of github.com/zerox80/opentalk-web-frontend): it signs the OpenCloud user in without the guest
+  # lobby and tells OpenCloud Web when the user leaves. opentalk/frontend-source.yml builds it instead.
   opentalk-frontend:
-    image: ${OPENTALK_FRONTEND_DOCKER_IMAGE:-registry.heinlein.group/opentalk/web-frontend}:${OPENTALK_FRONTEND_DOCKER_TAG:-v2.10.4}
+    image: ${OPENTALK_FRONTEND_DOCKER_IMAGE:-ghcr.io/zerox80/opentalk-web-frontend}:${OPENTALK_FRONTEND_DOCKER_TAG:-v2.10.4-opencloud}
     networks:
       opencloud-net:
     environment:

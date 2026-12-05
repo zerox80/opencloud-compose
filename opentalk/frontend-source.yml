@@ -1,13 +1,9 @@
 ---
-# Builds the OpenTalk web frontend from source instead of pulling the release image, e.g. from the
-# branch with the changes for embedding meetings in OpenCloud: rooms opened with ?sign_in=auto sign
-# the OpenCloud user in, and the frame tells OpenCloud Web when the user left the meeting. Without
-# them, embedded meetings show the guest lobby with a "Sign in" link.
-#
-# Add this file to COMPOSE_FILE after opentalk/opentalk.yml and set OPENTALK_FRONTEND_SOURCE to a
-# checkout or git URL of the frontend, e.g.
-#   OPENTALK_FRONTEND_SOURCE=../opentalk/web-frontend
-#   OPENTALK_FRONTEND_SOURCE=https://example.com/opentalk/web-frontend.git#opentalk-integration
+# Builds the OpenTalk web frontend from source instead of pulling the image that opentalk/opentalk.yml
+# names, e.g. to try changes to it. Add this file to COMPOSE_FILE after opentalk/opentalk.yml and set
+# OPENTALK_FRONTEND_SOURCE to a checkout or git URL of the frontend, e.g.
+#   OPENTALK_FRONTEND_SOURCE=../opentalk-web-frontend
+#   OPENTALK_FRONTEND_SOURCE=https://github.com/zerox80/opentalk-web-frontend.git#opentalk-integration
 services:
   opentalk-frontend:
     image: ${OPENTALK_FRONTEND_DOCKER_IMAGE:-localhost/opentalk-web-frontend}:${OPENTALK_FRONTEND_DOCKER_TAG:-opencloud}
