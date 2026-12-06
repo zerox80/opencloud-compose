@@ -134,6 +134,24 @@ the bridge (`@opencloud-chat:…`), which alone puts people in and takes them ou
 more than 500 members the bridge does not do that for everybody at once: there each member gets in
 when they open the Chat app.
 
+## Closing and deleting chats
+
+The menu of a chat lets a user put it away. It changes nothing for the other people in the chat:
+
+- **Close chat** takes the chat out of the user's list until somebody writes in it again. "Closed
+  chats" at the end of the list puts it back with one click.
+- **Delete chat**, for a chat with one person, removes its messages for that user in all their
+  browsers. The other person keeps them. When one of the two writes again, the chat is back with
+  the new messages only.
+- **Leave group** takes the user out of a group chat. The other members keep it.
+
+The channels of a team have no such menu: they come and go with the Space.
+
+Deleting hides the messages from that user for good, but does not erase them: they stay on the
+Matrix server, end-to-end encrypted, because the chat is still the other person's. The Matrix
+server keeps what a user has closed and deleted with their account (the account data
+`eu.opencloud.chat.put_away` of the room).
+
 ## The database
 
 The chats are in PostgreSQL 19 (`chat-postgres`, volume `chat-postgres-19-data`).
