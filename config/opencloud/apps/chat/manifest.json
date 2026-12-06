@@ -1,0 +1,7 @@
+{
+  "name": "web-app-chat",
+  "version": "0.1.0",
+  "description": "Team chat in OpenCloud Web",
+  "license": "AGPL-3.0",
+  "entrypoint": "js/remoteEntry-BGavO4NL.mjs"
+}

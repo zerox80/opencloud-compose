@@ -1,0 +1,122 @@
+# Team chat for OpenCloud Web
+
+Adds the Chat app to OpenCloud Web: chats between people and groups, with history, unread counters
+and presence, and a button that starts a meeting when OpenTalk is installed. Users need no second
+login, and nobody is asked for a key or to verify a device.
+
+## Install
+
+In the opencloud-compose folder of your OpenCloud:
+
+```
+curl -fsSL https://raw.githubusercontent.com/zerox80/opencloud-compose/chat-integration/chat/install.sh | bash
+```
+
+The script asks for the domain of the chat and where the chats are kept (see below), adds the
+settings to `.env`, sets up the reverse proxy (Traefik of opencloud-compose, or Nginx on the server
+with a certificate of Let's Encrypt) and starts the chat. Run it again to update, and with
+`--remove` to take the chat out. With another reverse proxy, route the chat domain to
+`127.0.0.1:9320`.
+
+The chat needs one domain, by default `chat.example.com` next to `cloud.example.com`, and no ports
+besides 443.
+
+## What runs
+
+| Service         | What it does                                                                    |
+| --------------- | ------------------------------------------------------------------------------- |
+| `chat-bridge`   | Signs OpenCloud users in at the Matrix server and passes the requests of the Chat app on to it (`config/chat/bridge.mjs`). The only service that is reachable from outside. |
+| `chat-synapse`  | The Matrix server that keeps the chats (`chat/matrix-server.yml`). Closed: no other Matrix servers, no registration, no sign-in with passwords. |
+| `chat-postgres` | Its database.                                                                   |
+
+The Chat app itself is a web extension of OpenCloud Web (`config/opencloud/apps/chat`).
+
+## A Matrix server of its own, or one you run already
+
+By default the chat gets a new Matrix server that belongs to this OpenCloud only. Nothing else has
+to be set up, and nothing outside can reach it.
+
+The chat can also use a Synapse that you run already. Then OpenCloud users get accounts on that
+server and can write with the people who are on it, from Element or any other Matrix app. What to
+know before choosing this:
+
+- The accounts of OpenCloud users are new ones, named after the id of the user in OpenCloud. An
+  account that a person has on the server already is not connected to their OpenCloud account:
+  its keys are protected by a recovery key that only the person has, and using it would mean asking
+  for that key.
+- The server needs a few settings, which you add yourself: the installer shows them and never
+  changes that server. They let the bridge sign users in (`jwt_config`) and raise the limit for
+  sign-ins (`rc_login`).
+- The bridge needs the `registration_shared_secret` of the server, to manage the accounts of
+  OpenCloud users, and it must reach `/_synapse/admin` there. Many setups block that path from
+  outside: then give the bridge an address inside your network.
+
+## By hand
+
+1. Choose a domain for the chat and point it to the server. The Chat app expects `chat.` in place
+   of the first part of the OpenCloud domain. For any other name, tell the app in
+   `config/opencloud/apps.yaml`:
+
+   ```yaml
+   chat:
+     config:
+       url: https://messages.example.com
+   ```
+
+2. In `.env`:
+
+   ```
+   CHAT_DOMAIN=chat.example.com
+   CHAT_SECRET=<openssl rand -hex 32>
+   CHAT_DB_PASSWORD=<another random value>
+   ```
+
+   For a Matrix server of yours, instead of `CHAT_DB_PASSWORD`:
+
+   ```
+   CHAT_MATRIX_URL=https://matrix.example.com
+   CHAT_MATRIX_REGISTRATION_SECRET=<registration_shared_secret of its homeserver.yaml>
+   ```
+
+3. Add the files to `COMPOSE_FILE`:
+
+   - with Traefik: `chat/chat.yml:chat/matrix-server.yml:traefik/chat.yml`
+   - behind your own reverse proxy: `chat/chat.yml:chat/matrix-server.yml:external-proxy/chat.yml`,
+     and route `CHAT_DOMAIN` to `127.0.0.1:9320` (`CHAT_PORT`). Allow request bodies of 50 MB and
+     requests that stay open for a minute (the app waits for news with long requests).
+   - for a Matrix server of yours, leave out `chat/matrix-server.yml`.
+
+4. Start: `docker compose up -d`. OpenCloud must be restarted once so that it loads the app and
+   allows it to reach the chat domain (`config/opencloud/csp.yaml`).
+
+5. For a Matrix server of yours, add the lines that this prints to its `homeserver.yaml` and
+   restart it:
+
+   ```
+   docker compose exec chat-bridge node /opt/chat/bridge.mjs --matrix-config
+   ```
+
+`https://<CHAT_DOMAIN>/_chat/check` tells whether the Matrix server is ready for the chat.
+
+## Keep `CHAT_SECRET`
+
+Chats between people are end-to-end encrypted. Normally every user would have to keep a recovery
+key; here that key is derived from `CHAT_SECRET` for each user, so the app can unlock the chats in
+every browser without asking. This means:
+
+- Whoever has `CHAT_SECRET` and the database can read the chats. Protect it like the database.
+- If `CHAT_SECRET` is lost or changed, the existing encrypted messages can no longer be read in
+  new browsers. Back it up together with the volumes.
+- `CHAT_DOMAIN` is also the name of the new Matrix server and cannot be changed once it has users.
+
+## Sign-in
+
+OpenCloud Web sends the access token of the user to the bridge. The bridge asks OpenCloud who the
+user is, creates the chat account on first use and returns a login token that is valid for two
+minutes. This works the same with the built-in IDP and with Keycloak, because OpenCloud checks the
+token. Accounts are named after the id of the user in OpenCloud, which never changes.
+
+Every chat account also has a password that is derived from `CHAT_SECRET` and that no user ever
+sees. The Matrix server asks for it in one case only: when an account has to replace keys that
+cannot be opened, for example after a first start that was interrupted. The Chat app gets it from
+the bridge then.

@@ -1,0 +1,1 @@
+var e=``;function t(t){let n=t?.url;e=typeof n==`string`?n.replace(/\/+$/,``):``}function n(e){let t=new URL(e),n=t.hostname.split(`.`);return t.hostname=n.length>2?[`chat`,...n.slice(1)].join(`.`):`chat.${t.hostname}`,t.origin}function r(t){return e||n(t)}export{t as n,r as t};

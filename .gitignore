@@ -8,6 +8,7 @@
 !/config/opencloud/apps/.gitkeep
 !/config/opencloud/apps/maps
 !/config/opencloud/apps/opentalk
+!/config/opencloud/apps/chat
 
 # exclude custom compose files
 /custom
