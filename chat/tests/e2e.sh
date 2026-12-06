@@ -32,10 +32,11 @@ trap logs EXIT
 browser() { node "$CANDIDATE/chat/tests/chat.cjs"; }
 sql() { docker compose exec -T chat-postgres psql -U synapse -d synapse -Atc "$1" </dev/null; }
 
-# what an earlier run left behind
+# what an earlier run left behind, also the volume of an old database that no file names anymore
 if [ -f "$WORK/user/docker-compose.yml" ]; then
   (cd "$WORK/user" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
 fi
+docker volume ls -q --filter label=com.docker.compose.project=chat-e2e | xargs -r docker volume rm >/dev/null 2>&1 || true
 rm -rf "$WORK" && mkdir -p "$WORK" && cd "$WORK"
 
 # The installer gets this commit the way users get a new version: as the branch chat-integration
@@ -85,5 +86,5 @@ fi
 log "Check that the Matrix server has the messages, and only encrypted"
 encrypted=$(sql "select count(*) from events where type = 'm.room.encrypted'")
 readable=$(sql "select count(*) from event_json where json like '%$MARK%'")
-echo "encrypted messages: $encrypted, readable by the server: $readable"
+echo "PostgreSQL $(sql 'show server_version'), encrypted messages: $encrypted, readable by the server: $readable"
 [ "$encrypted" -ge 2 ] && [ "$readable" = 0 ]

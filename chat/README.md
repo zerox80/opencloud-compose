@@ -34,7 +34,7 @@ OpenCloud as before. Should `git pull` ever stop because of `csp.yaml`, run `git
 | --------------- | ------------------------------------------------------------------------------- |
 | `chat-bridge`   | Signs OpenCloud users in at the Matrix server and passes the requests of the Chat app on to it (`config/chat/bridge.mjs`). The only service that is reachable from outside. |
 | `chat-synapse`  | The Matrix server that keeps the chats (`chat/matrix-server.yml`). Closed: no other Matrix servers, no registration, no sign-in with passwords. |
-| `chat-postgres` | Its database.                                                                   |
+| `chat-postgres` | Its database (PostgreSQL 19), see [The database](#the-database).                 |
 
 The Chat app itself is a web extension of OpenCloud Web (`config/opencloud/apps/chat`).
 
@@ -133,6 +133,24 @@ On the Matrix server a team is a space with one room per channel. They belong to
 the bridge (`@opencloud-chat:…`), which alone puts people in and takes them out. In teams with
 more than 500 members the bridge does not do that for everybody at once: there each member gets in
 when they open the Chat app.
+
+## The database
+
+The chats are in PostgreSQL 19 (`chat-postgres`, volume `chat-postgres-19-data`).
+
+A new major version of PostgreSQL cannot read the files of an older one. When an update of the
+chat brings one, `chat/install.sh` moves the chats: it stops the chat, starts the new database
+next to the old one, copies everything over and checks that it arrived. Only then the chat uses
+the new database. When something fails, the chat starts again with its old database, and the next
+run of the script tries again.
+
+The old database is only read and stays in its volume, so nothing is lost. A chat that was
+installed with PostgreSQL 17 has it in the volume `chat-postgres-data`. When the chat has run well
+for some days, you can remove it: `docker volume rm <project>_chat-postgres-data`.
+
+Updating by hand (`git pull`, `docker compose up -d`) does not move the chats. The Matrix server
+then finds an empty database, does not start, and says so in its log
+(`docker compose logs chat-synapse`): run `chat/install.sh`, which moves them.
 
 ## Keep `CHAT_SECRET`
 

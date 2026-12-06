@@ -35,7 +35,7 @@ services:
     restart: always
 
   chat-postgres:
-    image: ${CHAT_POSTGRES_DOCKER_IMAGE:-postgres}:${CHAT_POSTGRES_DOCKER_TAG:-17.12-alpine}
+    image: ${CHAT_POSTGRES_DOCKER_IMAGE:-postgres}:${CHAT_POSTGRES_DOCKER_TAG:-19.0-alpine}
     networks:
       opencloud-net:
     environment:
@@ -45,7 +45,11 @@ services:
       # Synapse needs this collation
       POSTGRES_INITDB_ARGS: --encoding=UTF-8 --lc-collate=C --lc-ctype=C
     volumes:
-      - chat-postgres-data:/var/lib/postgresql/data
+      # A new major version of PostgreSQL cannot read the files of an older one, so each gets a
+      # volume of its own. chat/install.sh moves the chats of an older one over, see
+      # chat/README.md: before this version the chat used PostgreSQL 17 with the volume
+      # chat-postgres-data.
+      - chat-postgres-19-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "synapse", "-d", "synapse"]
       interval: 5s
@@ -62,4 +66,4 @@ services:
 
 volumes:
   chat-synapse-data:
-  chat-postgres-data:
+  chat-postgres-19-data:

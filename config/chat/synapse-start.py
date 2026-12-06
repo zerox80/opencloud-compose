@@ -111,8 +111,50 @@ config = write(
     },
 )
 
+
+
+def database_is_empty():
+    """True when the database has no tables, None when it cannot be asked (Synapse reports that)."""
+    try:
+        import psycopg2
+
+        connection = psycopg2.connect(
+            host=os.environ.get("CHAT_DB_HOST", "chat-postgres"),
+            user="synapse",
+            password=os.environ["CHAT_DB_PASSWORD"],
+            dbname="synapse",
+            connect_timeout=10,
+        )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
+                return cursor.fetchone()[0] == 0
+        finally:
+            connection.close()
+    except Exception:
+        return None
+
+
+# A Matrix server that has run before must find its chats. If its database is empty, the chats are
+# somewhere else: in the database of an older PostgreSQL version, which a newer one cannot read.
+# Starting anyway would give everybody an empty chat, and the old chats could not be added later.
+# NEW marks a server that has not filled its first database yet.
+NEW = f"{DATA}/database-is-new"
+has_run = os.path.exists(f"{DATA}/signing.key")
+empty = database_is_empty()
+if empty and has_run and not os.path.exists(NEW):
+    sys.exit(
+        "The database is empty, but this Matrix server has chats. They are in the database of an "
+        "older PostgreSQL version. Run chat/install.sh in the opencloud-compose folder: it moves "
+        "them to this version. See chat/README.md."
+    )
+if empty:
+    open(NEW, "w").close()
+elif empty is False and os.path.exists(NEW):
+    os.remove(NEW)
+
 os.chown(DATA, SYNAPSE_UID, SYNAPSE_UID)
-if not os.path.exists(f"{DATA}/signing.key"):
+if not has_run:
     subprocess.run(
         ["gosu", f"{SYNAPSE_UID}:{SYNAPSE_UID}", sys.executable, "-m", "synapse.app.homeserver", "--config-path", config, "--generate-keys"],
         check=True,

@@ -6,8 +6,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/zerox80/opencloud-compose/chat-integration/chat/install.sh | bash
 #
 # It works in the original opencloud-compose and in a changed one, and adds only the chat: your
-# folder stays on its git branch. Run the same command again to update the chat. To take the chat
-# out again:
+# folder stays on its git branch. Run the same command again to update the chat. When an update
+# brings a new major version of the database of the chats, it moves the chats over and keeps the
+# old database. To take the chat out again:
 #
 #   bash chat/install.sh --remove
 #
@@ -147,6 +148,11 @@ preflight() {
 CHAT_PATHS="chat config/chat config/opencloud/apps/chat traefik/chat.yml external-proxy/chat.yml"
 # files of opencloud-compose that the chat adds lines to
 CHAT_SHARED=".env.example .gitignore config/opencloud/csp.yaml"
+# The volume with the database of the chats (chat/matrix-server.yml), and the one of PostgreSQL 17,
+# which the chat used before, with the path of the data in it.
+DB_VOLUME="chat-postgres-19-data"
+DB_VOLUME_OLD="chat-postgres-data"
+DB_OLD_PATH="/var/lib/postgresql/data"
 
 fetch_chat() {
   if g remote get-url chat >/dev/null 2>&1; then g remote set-url chat "$REPO"
@@ -333,7 +339,7 @@ configure() {
   fi
 
   # Secrets. CHAT_SECRET must stay as it is once there are chats: their keys are derived from it.
-  if volume_exists chat-postgres-data || { uses_existing_matrix && has_file chat/chat.yml; }; then
+  if volume_exists "$DB_VOLUME" || volume_exists "$DB_VOLUME_OLD" || { uses_existing_matrix && has_file chat/chat.yml; }; then
     [ -n "$(env_get CHAT_SECRET)" ] ||
       die "This OpenCloud has chats, but CHAT_SECRET is missing in .env. Put the value back that it had: without it the encrypted chats cannot be opened."
   else
@@ -588,6 +594,117 @@ check_existing_matrix() {
   die "The chat is installed, but your Matrix server does not accept it yet. Run this command again when the lines above are in place."
 }
 
+# true when the container $1 has the volume $2 of this project
+has_volume() {
+  case " $("$ENGINE" inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$1" 2>/dev/null) " in
+    *" ${PROJECT}_$2 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# asks the database in the container $1 and prints the answer
+db_ask() { "$ENGINE" exec "$1" psql -X -U synapse -d synapse -Atc "$2" 2>/dev/null; }
+db_has_chats() { [ "$(db_ask "$1" "select to_regclass('public.events') is not null")" = t ]; }
+
+# Moves the chats from the database of PostgreSQL 17 to the one of chat/matrix-server.yml, whose
+# PostgreSQL cannot read the files of 17. The old database is only read and stays in its volume.
+# The new one is filled by a second database server, before any container of the chat is
+# replaced: when something fails, the chat starts again with its old database.
+move_database() {
+  ! uses_existing_matrix || return 0
+  volume_exists "$DB_VOLUME_OLD" || return 0
+  local current new="${PROJECT}-chat-postgres-move" old="${PROJECT}-chat-postgres-old"
+  local had_volume='' filled='' image tag old_image='' major net old_rows new_rows
+  current=$(compose ps -aq chat-postgres 2>/dev/null | head -n 1) || true
+  # after the move: the database of the chat is the new one and has the chats
+  if [ -n "$current" ] && has_volume "$current" "$DB_VOLUME" && db_has_chats "$current"; then return 0; fi
+
+  say "Moving the chats to the new version of their database"
+  note "The chat is stopped while this runs, which takes some minutes when there are many chats."
+  note "The old database is only read, and it stays where it is: ${PROJECT}_$DB_VOLUME_OLD"
+  ! volume_exists "$DB_VOLUME" || had_volume=1
+  # the image that the old database ran with
+  if [ -n "$current" ] && has_volume "$current" "$DB_VOLUME_OLD"; then
+    old_image=$("$ENGINE" inspect -f '{{.Config.Image}}' "$current" 2>/dev/null) || true
+  fi
+  compose stop chat-bridge chat-synapse chat-postgres >/dev/null 2>&1 || true
+  "$ENGINE" rm -f "$new" "$old" >/dev/null 2>&1 || true
+
+  move_done() {
+    "$ENGINE" stop -t 120 "$new" "$old" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$new" "$old" >/dev/null 2>&1 || true
+  }
+  # move_failed "what failed" [container whose last messages tell more]
+  move_failed() {
+    [ -z "${2:-}" ] || "$ENGINE" logs --tail 15 "$2" >&2 || true
+    warn "$1"
+    # what the new database got so far is not complete: the next run starts again
+    [ -z "$filled" ] || db_ask "$new" 'drop schema public cascade; create schema public' >/dev/null || true
+    move_done
+    [ -n "$had_volume" ] || "$ENGINE" volume rm "${PROJECT}_$DB_VOLUME" >/dev/null 2>&1 || true
+    compose start chat-postgres chat-synapse chat-bridge >/dev/null 2>&1 ||
+      warn "Starting the chat again failed. Run: $ENGINE compose start chat-postgres chat-synapse chat-bridge"
+    # the files of the Chat app are the new ones already
+    [ "$WEB_BEFORE" = "$(web_state)" ] || compose restart opencloud >/dev/null 2>&1 || true
+    die "The chats were not moved, and nothing is lost: the old database is untouched and the chat is back as it was before. Run this again when the problem above is solved."
+  }
+  db_wait() {
+    local _
+    for _ in $(seq 1 60); do
+      if "$ENGINE" exec "$new" pg_isready -q -h "$1" -U synapse -d synapse >/dev/null 2>&1; then return 0; fi
+      sleep 2
+    done
+    return 1
+  }
+
+  # a second database server, of the new version and on the volume of the new database
+  compose run -d --no-deps --quiet-pull --name "$new" chat-postgres >/dev/null ||
+    move_failed "Starting the new database failed (messages above)."
+  db_wait 127.0.0.1 || move_failed "The new database did not start." "$new"
+  if db_has_chats "$new"; then
+    note "The chats are in the new database already."
+    move_done
+    return 0
+  fi
+
+  image=$("$ENGINE" inspect -f '{{.Config.Image}}' "$new" 2>/dev/null) || true
+  # shellcheck disable=SC2016 # a template of the container engine, not of the shell
+  net=$("$ENGINE" inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$new" 2>/dev/null | head -n 1) || true
+  [ -n "$image" ] && [ -n "$net" ] || move_failed "The new database has no network." "$new"
+  major=$("$ENGINE" run --rm -v "${PROJECT}_$DB_VOLUME_OLD:/old:ro" --entrypoint cat "$image" /old/PG_VERSION 2>/dev/null) || true
+  if [ -z "$major" ]; then
+    note "The old volume has no database: nothing to move."
+    move_done
+    return 0
+  fi
+  if [ -z "$old_image" ]; then
+    # the same kind of image as the new one, in the version of the old files: postgres:17-alpine
+    tag=${image##*:}
+    old_image="${image%:*}:$major"
+    case "$tag" in *-*) old_image+="-${tag#*-}" ;; esac
+  fi
+  "$ENGINE" run -d --name "$old" --network "$net" --network-alias chat-postgres-old \
+    -v "${PROJECT}_$DB_VOLUME_OLD:$DB_OLD_PATH" "$old_image" >/dev/null ||
+    move_failed "Starting the old database failed (messages above)."
+  db_wait chat-postgres-old || move_failed "The old database did not start." "$old"
+
+  note "Copying the chats from PostgreSQL $major to $("$ENGINE" exec "$new" postgres --version | sed 's/.* //') ..."
+  # all or nothing: with one error the new database stays empty
+  "$ENGINE" exec "$new" bash -o pipefail -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h chat-postgres-old -U synapse -d synapse |
+      psql -q -X -v ON_ERROR_STOP=1 --single-transaction -U synapse -d synapse >/dev/null' ||
+    move_failed "Copying the chats to the new database failed (messages above)."
+  filled=1
+  old_rows=$(db_ask "$old" 'select count(*) from events') || true
+  new_rows=$(db_ask "$new" 'select count(*) from events') || true
+  [ -n "$old_rows" ] && [ "$old_rows" = "$new_rows" ] ||
+    move_failed "The new database does not have everything: ${new_rows:-0} of ${old_rows:-?} entries."
+  # the new database has no statistics yet, which makes it slow
+  db_ask "$new" 'analyze' >/dev/null || true
+  move_done
+  DB_MOVED=1
+  note "Moved: $new_rows entries."
+}
+
 start() {
   say "Downloading and starting (the first time takes a few minutes)"
   local services=(chat-bridge) running id state=''
@@ -684,6 +801,8 @@ main() {
   check_port
   check_dns
   [ "$PROXY" != nginx ] || setup_nginx
+  DB_MOVED=
+  move_database
   start
 
   say "Done: the chat is ready"
@@ -698,6 +817,10 @@ main() {
     note "Route this domain in your reverse proxy to this server:"
     note "  https://$(env_get CHAT_DOMAIN)${port:+:$port} -> http://127.0.0.1:$(chat_port)"
     note "Allow uploads of 50 MB and requests that stay open for a minute."
+  fi
+  if [ -n "$DB_MOVED" ]; then
+    note "The old database of the chats is kept. When the chat has run well for some days, you can"
+    note "remove it: $ENGINE volume rm ${PROJECT}_$DB_VOLUME_OLD"
   fi
   note "Back up CHAT_SECRET of .env together with the chats: their keys are derived from it."
   note "To update later, run the same command again."
