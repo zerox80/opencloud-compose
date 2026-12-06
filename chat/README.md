@@ -1,8 +1,8 @@
 # Team chat for OpenCloud Web
 
-Adds the Chat app to OpenCloud Web: chats between people and groups, with history, unread counters
-and presence, and a button that starts a meeting when OpenTalk is installed. Users need no second
-login, and nobody is asked for a key or to verify a device.
+Adds the Chat app to OpenCloud Web: chats between people and groups, and teams with channels, with
+history, unread counters and presence, and a button that starts a meeting when OpenTalk is
+installed. Users need no second login, and nobody is asked for a key or to verify a device.
 
 ## Install
 
@@ -112,6 +112,27 @@ install the cause is often not the server: a network that looked the chat domain
 record existed remembers for a while that the name does not exist, typically up to an hour. Then
 `https://<CHAT_DOMAIN>/_chat/healthz` does not open in that browser either, while it does from
 another network, for example a phone on mobile data. It goes away by itself.
+
+## Teams
+
+Every Space of OpenCloud is a team in the chat. Nothing has to be set up:
+
+- The members of the Space are the members of the team, also those who get the Space through a
+  group. Who is added to the Space gets the team, who is taken out loses it. The chat follows when
+  a member opens the Chat app, so a change can take a few minutes to arrive.
+- A team starts with the channel "General". Who can edit the Space can add channels; everybody in
+  the team can read and write in all of them.
+- The Space is the folder of the team: the Chat app links to it from the team and its channels.
+- A Space that is disabled or deleted takes the team away from its members. The messages stay on
+  the Matrix server and come back with a Space that is enabled again.
+
+Channels are not end-to-end encrypted, unlike the chats between people, so that new members can
+read what was written before they came.
+
+On the Matrix server a team is a space with one room per channel. They belong to the account of
+the bridge (`@opencloud-chat:…`), which alone puts people in and takes them out. In teams with
+more than 500 members the bridge does not do that for everybody at once: there each member gets in
+when they open the Chat app.
 
 ## Keep `CHAT_SECRET`
 
