@@ -5,7 +5,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/zerox80/opencloud-compose/chat-integration/chat/install.sh | bash
 #
-# Run the same command again to update the chat. To take the chat out again:
+# It works in the original opencloud-compose and in a changed one, and adds only the chat: your
+# folder stays on its git branch. Run the same command again to update the chat. To take the chat
+# out again:
 #
 #   bash chat/install.sh --remove
 #
@@ -102,6 +104,8 @@ web_state() {
 chat_state() { { cksum config/chat/* 2>/dev/null || true; } | cksum; }
 has_file() { case ":$(env_get COMPOSE_FILE):" in *":$1:"*) return 0 ;; *) return 1 ;; esac; }
 chat_port() { local port; port=$(env_get CHAT_PORT); printf '%s' "${port:-9320}"; }
+# the domain of OpenCloud; opencloud-compose has this one when .env names none
+oc_domain() { local domain; domain=$(env_get OC_DOMAIN); printf '%s' "${domain:-cloud.opencloud.test}"; }
 
 # The Chat app in the app menu of OpenCloud Web, on (1) or off (0). OpenCloud reads the config.json in
 # the folder of an app when it starts; "disabled" in config/opencloud/apps.yaml has no effect there.
@@ -138,13 +142,34 @@ preflight() {
   [ -n "$PROJECT" ] || die "docker compose config fails in this folder. Fix that first: OpenCloud would not start either."
 }
 
-STASH_MESSAGE="your changes, saved by chat/install.sh"
-get_files_git() {
-  say "Getting the chat ($REPO, $BRANCH)"
+# The files that are the chat. The branch of the chat is a whole opencloud-compose and holds more:
+# other additions like the meetings of OpenTalk, which this script never installs.
+CHAT_PATHS="chat config/chat config/opencloud/apps/chat traefik/chat.yml external-proxy/chat.yml"
+# files of opencloud-compose that the chat adds lines to
+CHAT_SHARED=".env.example .gitignore config/opencloud/csp.yaml"
+
+fetch_chat() {
   if g remote get-url chat >/dev/null 2>&1; then g remote set-url chat "$REPO"
   else g remote add chat "$REPO"; fi
   [ "$(g rev-parse --is-shallow-repository)" != true ] || g fetch -q --unshallow || true
   g fetch -q chat "$BRANCH" || die "Cannot download $REPO."
+}
+
+# True when this folder can follow the branch of the chat with git: it is on that branch already,
+# or the branch is exactly this folder plus the chat. Any other opencloud-compose, like the original
+# one, stays on its own branch and gets the files of the chat copied in.
+follows_chat_branch() {
+  local target="chat/$BRANCH" path
+  local -a others=(.)
+  [ "$(g symbolic-ref -q --short HEAD 2>/dev/null)" != "$BRANCH" ] || return 0
+  g merge-base --is-ancestor HEAD "$target" 2>/dev/null || return 1
+  for path in $CHAT_PATHS $CHAT_SHARED; do others+=(":(exclude)$path"); done
+  [ -z "$(g diff --name-only HEAD "$target" -- "${others[@]}")" ]
+}
+
+STASH_MESSAGE="your changes, saved by chat/install.sh"
+get_files_git() {
+  say "Getting the chat ($REPO, $BRANCH)"
   local target="chat/$BRANCH" stashed='' kept f
   # changes saved by an earlier run that stopped half-way
   if g diff --quiet HEAD -- && grep -qF "$STASH_MESSAGE" < <(g stash list -n 1 2>/dev/null); then
@@ -218,19 +243,25 @@ csp_add() {
   cat "$f.chat-tmp" >"$f" && rm -f "$f.chat-tmp"
 }
 
-get_files_archive() {
+# Copies the files of the chat into this folder and adds its lines to the files it shares with
+# opencloud-compose. $1: how the branch of the chat gets here, git or download.
+get_files_copy() {
   say "Downloading the chat ($REPO, $BRANCH)"
   local path tmp
   DOWNLOAD=$(mktemp -d)
   trap 'rm -rf "$DOWNLOAD"' EXIT
   tmp=$DOWNLOAD
-  curl -fsSL "$REPO/archive/refs/heads/$BRANCH.tar.gz" | tar -xz -C "$tmp" --strip-components=1 ||
-    die "Cannot download $REPO."
-  for path in chat config/chat config/opencloud/apps/chat; do
+  if [ "$1" = git ]; then
+    # shellcheck disable=SC2086
+    g archive "chat/$BRANCH" -- $CHAT_PATHS | tar -x -C "$tmp" || die "Cannot unpack the chat."
+  else
+    curl -fsSL "$REPO/archive/refs/heads/$BRANCH.tar.gz" | tar -xz -C "$tmp" --strip-components=1 ||
+      die "Cannot download $REPO."
+  fi
+  for path in $CHAT_PATHS; do
+    [ -e "$tmp/$path" ] || die "The download has no $path."
     rm -rf "$path"; mkdir -p "$(dirname "$path")"; cp -R "$tmp/$path" "$path"
   done
-  cp "$tmp/traefik/chat.yml" traefik/
-  cp "$tmp/external-proxy/chat.yml" external-proxy/
   csp_add 'CHAT_DOMAIN' '^[[:space:]]*connect-src:' \
     "    # the chat bridge and the Matrix server, for the Chat app" \
     "    - 'https://\${CHAT_DOMAIN|chat.opencloud.test}\${TRAEFIK_PORT_HTTPS}/'"
@@ -241,9 +272,10 @@ get_files_archive() {
 
 get_files() {
   if command -v git >/dev/null 2>&1 && [ "$(g rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
-    get_files_git
+    fetch_chat
+    if follows_chat_branch; then get_files_git; else get_files_copy git; fi
   else
-    get_files_archive
+    get_files_copy download
   fi
 }
 
@@ -252,7 +284,7 @@ uses_existing_matrix() { [ -n "$(env_get CHAT_MATRIX_URL)" ]; }
 
 configure() {
   local oc_domain base chat port url secret files extra f proxy_dir
-  oc_domain=$(env_get OC_DOMAIN); oc_domain=${oc_domain:-cloud.opencloud.test}
+  oc_domain=$(oc_domain)
   base=$oc_domain
   case "$oc_domain" in *.*.*) base=${oc_domain#*.} ;; esac
 
@@ -327,7 +359,7 @@ check_dns() {
   domain=$(env_get CHAT_DOMAIN)
   # Behind a CDN the OpenCloud domain has the addresses of the CDN, not the one of this server. So
   # the name is right when it points to either of them.
-  server=" $(ipv4s_of "$(env_get OC_DOMAIN)" | tr '\n' ' ') $(own_ips | tr '\n' ' ') "
+  server=" $(ipv4s_of "$(oc_domain)" | tr '\n' ' ') $(own_ips | tr '\n' ' ') "
   ips=$(ipv4s_of "$domain")
   # an OpenCloud domain without an address, e.g. in a test setup: any address will do
   [ -z "$ips" ] || [ -n "$OC_DOMAIN_IP" ] || found=1
@@ -630,9 +662,11 @@ main() {
   preflight
   if [ "${1:-}" = --remove ]; then remove; return; fi
 
+  local is_new=''
   if has_file chat/chat.yml; then
     say "Updating the chat of the OpenCloud in $(pwd -P)"
   else
+    is_new=1
     say "Adding the team chat to the OpenCloud in $(pwd -P)"
     note "- downloads the chat files into this folder"
     note "- adds its settings to .env (the old one is kept as .env.backup-...)"
@@ -655,7 +689,11 @@ main() {
   say "Done: the chat is ready"
   local port
   port=$(env_get TRAEFIK_PORT_HTTPS)
-  note "Open https://$(env_get OC_DOMAIN)${port:+:$port} and sign in: \"Chat\" is in the app menu."
+  note "Open https://$(oc_domain)${port:+:$port} and sign in: \"Chat\" is in the app menu."
+  if [ -n "$is_new" ]; then
+    note "If the app cannot reach the chat and its DNS name is new: your own network may still"
+    note "remember that the name did not exist. That passes by itself, usually within an hour."
+  fi
   if [ "$PROXY" = other ]; then
     note "Route this domain in your reverse proxy to this server:"
     note "  https://$(env_get CHAT_DOMAIN)${port:+:$port} -> http://127.0.0.1:$(chat_port)"

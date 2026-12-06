@@ -19,6 +19,8 @@ services:
     environment:
       # used in config/opencloud/csp.yaml to allow the Chat app of OpenCloud Web to call the chat
       CHAT_DOMAIN: ${CHAT_DOMAIN:-chat.opencloud.test}
+      # the port of that address when it is not 443, as weboffice/*.yml set it for their domains
+      TRAEFIK_PORT_HTTPS: ${TRAEFIK_PORT_HTTPS:+:}${TRAEFIK_PORT_HTTPS:-}
 
   # Signs OpenCloud users in at the Matrix server and passes the requests of the Chat app on to it,
   # see config/chat/bridge.mjs.

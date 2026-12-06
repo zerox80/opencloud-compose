@@ -21,6 +21,13 @@ with a certificate of Let's Encrypt) and starts the chat. Run it again to update
 The chat needs one domain, by default `chat.example.com` next to `cloud.example.com`, and no ports
 besides 443.
 
+The script works in the original opencloud-compose and in a changed one. It adds only the chat:
+the folders `chat`, `config/chat` and `config/opencloud/apps/chat`, the files `traefik/chat.yml`
+and `external-proxy/chat.yml`, and two entries in `config/opencloud/csp.yaml` that let the Chat
+app reach the chat domain. Your folder stays on its git branch, so `git pull` keeps updating
+OpenCloud as before. Should `git pull` ever stop because of `csp.yaml`, run `git stash`,
+`git pull` and `git stash pop`.
+
 ## What runs
 
 | Service         | What it does                                                                    |
@@ -97,6 +104,14 @@ know before choosing this:
    ```
 
 `https://<CHAT_DOMAIN>/_chat/check` tells whether the Matrix server is ready for the chat.
+
+## "The chat cannot be reached"
+
+The Chat app says this when the browser gets no answer from the chat domain. Right after the
+install the cause is often not the server: a network that looked the chat domain up before its DNS
+record existed remembers for a while that the name does not exist, typically up to an hour. Then
+`https://<CHAT_DOMAIN>/_chat/healthz` does not open in that browser either, while it does from
+another network, for example a phone on mobile data. It goes away by itself.
 
 ## Keep `CHAT_SECRET`
 
