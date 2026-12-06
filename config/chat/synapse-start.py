@@ -105,6 +105,9 @@ config = write(
         "rc_joins": {"local": wide, "remote": wide},
         "rc_invites": {"per_room": wide, "per_user": wide, "per_issuer": wide},
         "max_upload_size": os.environ.get("CHAT_MAX_UPLOAD_SIZE", "50M"),
+        # A page that is opened again gets the chats as they are now. Otherwise the server gives it
+        # the answer of its last opening for two minutes, with chats closed since then still shown.
+        "caches": {"sync_response_cache_duration": 0},
         # Lets the Chat app leave a sealed mailbox on the server that takes the keys of new messages
         # while none of the user's browsers is open (MSC3814, "dehydrated devices").
         "experimental_features": {"msc3814_enabled": True},
