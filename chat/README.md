@@ -126,8 +126,8 @@ Every Space of OpenCloud is a team in the chat. Nothing has to be set up:
 - A Space that is disabled or deleted takes the team away from its members. The messages stay on
   the Matrix server and come back with a Space that is enabled again.
 
-Channels are not end-to-end encrypted, unlike the chats between people, so that new members can
-read what was written before they came.
+Channels are not encrypted like the chats between people, so that new members can read what was
+written before they came.
 
 On the Matrix server a team is a space with one room per channel. They belong to the account of
 the bridge (`@opencloud-chat:…`), which alone puts people in and takes them out. In teams with
@@ -148,7 +148,7 @@ The menu of a chat lets a user put it away. It changes nothing for the other peo
 The channels of a team have no such menu: they come and go with the Space.
 
 Deleting hides the messages from that user for good, but does not erase them: they stay on the
-Matrix server, end-to-end encrypted, because the chat is still the other person's. The Matrix
+Matrix server, encrypted, because the chat is still the other person's. The Matrix
 server keeps what a user has closed and deleted with their account (the account data
 `eu.opencloud.chat.put_away` of the room).
 
@@ -172,9 +172,10 @@ then finds an empty database, does not start, and says so in its log
 
 ## Keep `CHAT_SECRET`
 
-Chats between people are end-to-end encrypted. Normally every user would have to keep a recovery
-key; here that key is derived from `CHAT_SECRET` for each user, so the app can unlock the chats in
-every browser without asking. This means:
+Chats between people are encrypted in the browser, and the Matrix server stores only the encrypted
+form. Normally every user would have to keep a recovery key; here that key is derived from
+`CHAT_SECRET` for each user, so the app can unlock the chats in every browser without asking. So
+this is not end-to-end encryption in the strict sense. It means:
 
 - Whoever has `CHAT_SECRET` and the database can read the chats. Protect it like the database.
 - If `CHAT_SECRET` is lost or changed, the existing encrypted messages can no longer be read in

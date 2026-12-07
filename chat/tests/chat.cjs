@@ -1,6 +1,6 @@
 // Browser test of the Chat app in OpenCloud Web, against an OpenCloud on *.opencloud.test (see
 // e2e.sh): two demo users sign in, each in a new browser, and write to each other in a private
-// chat, which is end-to-end encrypted. With EARLIER, they have that chat already and both must be
+// chat, which is encrypted. With EARLIER, they have that chat already and both must be
 // able to read the message EARLIER in it.
 // OC_URL, SHOTS (screenshot folder), MESSAGE, EARLIER and PLAYWRIGHT_MODULE override the defaults.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
@@ -57,7 +57,8 @@ async function open(browser, user) {
     await alan.getByTestId('chat-new-results').getByRole('button', { name: /Mary Kenneth Keller/ }).click()
     await alan.getByRole('button', { name: 'Start chat' }).click()
     await alan.getByTestId('chat-title').filter({ hasText: 'Mary Kenneth Keller' }).waitFor({ timeout: 30000 })
-    await alan.getByText('End-to-end encrypted').waitFor({ timeout: 30000 })
+    // the update test also runs against the version before, which called it end-to-end encrypted
+    await alan.getByText(/^(End-to-end encrypted|Encrypted)$/).waitFor({ timeout: 30000 })
     ok('private chat is open and marked as encrypted')
 
     if (EARLIER) {

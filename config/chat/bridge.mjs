@@ -253,8 +253,8 @@ async function setUpAccount(userId, name) {
 //
 // On the Matrix server a team is a space with one room per channel. They belong to the bridge, and
 // only the bridge puts people in and takes them out, following the members of the Space. Nobody is
-// invited and nobody can add people. Channels are not end-to-end encrypted, so that new members of
-// a team can read what was written before.
+// invited and nobody can add people. Channels are not encrypted like the chats between people, so
+// that new members of a team can read what was written before.
 
 // marks the rooms of a team, with the id of the Space
 const SPACE_STATE = 'eu.opencloud.chat.space'
