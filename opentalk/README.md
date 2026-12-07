@@ -82,7 +82,10 @@ Nginx, use `sudo bash`: it also removes the Nginx config and the certificate of 
 - **OpenCloud account:** a new account `opentalk` ("OpenTalk Meetings") holds the shared folders of
   meetings.
 - **Invitations:** invitations find all OpenCloud users. Users who have not used OpenTalk yet are
-  invited by email address, and the invitation becomes theirs when they first sign in.
+  invited by email address, and the invitation becomes theirs when they first sign in. With the
+  built-in identity provider this needs the email addresses of the users, so
+  `opentalk/builtin-idp.yml` sets `OC_SHOW_USER_EMAIL_IN_RESULTS`: the user search of OpenCloud
+  then shows email addresses to all users, not only to admins.
 
 ## Setting it up by hand
 

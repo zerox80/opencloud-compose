@@ -16,6 +16,11 @@
 #   instead create the user $OPENTALK_OPENCLOUD_USER with $OPENTALK_OPENCLOUD_PASSWORD yourself.
 services:
   opencloud:
+    environment:
+      # The controller cannot look users up in the built-in IDP, so OpenCloud Web invites the people
+      # who have not used OpenTalk yet by email address. For that, the user search of OpenCloud has
+      # to return email addresses to everybody; by default only admins get them.
+      OC_SHOW_USER_EMAIL_IN_RESULTS: "true"
     depends_on:
       opentalk-idp-clients:
         condition: service_completed_successfully
