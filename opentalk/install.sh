@@ -408,11 +408,11 @@ nginx_paths() {
 
 # the server blocks of the OpenTalk domains: port 80 only, or with HTTPS when given a certificate
 nginx_config() {
-  local cert=${1:-} key=${2:-} v6='' h2='' version domain port
+  local cert=${1:-} key=${2:-} v6='' h2='' h2old='' version domain port
   # listen on IPv6 and use HTTP/2 like the rest of the Nginx config
   if grep -qE '^[[:space:]]*listen[[:space:]]+\[::\]' < <(nginx -T 2>/dev/null); then v6=1; fi
   version=$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9][0-9.]*\).*|\1|p')
-  if [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then h2=1; fi
+  if [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then h2=1; else h2old=1; fi
 
   cat <<EOF
 $NGINX_MARKER for the OpenTalk video meetings of the OpenCloud in
@@ -443,8 +443,8 @@ EOF
     cat <<EOF
 
 server {
-    listen 443 ssl;
-${v6:+    listen [::]:443 ssl;
+    listen 443 ssl${h2old:+ http2};
+${v6:+    listen [::]:443 ssl${h2old:+ http2};
 }${h2:+    http2 on;
 }    server_name $domain;
     ssl_certificate $cert;
