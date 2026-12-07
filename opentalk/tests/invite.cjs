@@ -1,11 +1,10 @@
-// Browser test of invitations: admin invites mary, who has never used OpenTalk, found through
-// OpenCloud; mary sees the meeting in her dashboard and joins it. Needs the demo users
+// Browser test of invitations: alan, a user without admin rights, invites mary, who has never used
+// OpenTalk, found through OpenCloud; mary sees the meeting in her dashboard and joins it. Needs the demo users
 // (DEMO_USERS=true). Same environment variables as meetings.cjs.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const BASE = process.env.OC_URL || 'https://cloud.opencloud.test'
 const SHOTS = process.env.SHOTS || 'shots'
 require('fs').mkdirSync(SHOTS, { recursive: true })
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin'
 const results = []
 function ok(s, d = '') { results.push(['PASS', s]); console.log('PASS', s, d) }
 function bad(s, d = '') { results.push(['FAIL', s]); console.log('FAIL', s, d) }
@@ -38,31 +37,31 @@ async function join(page) {
 }
 ;(async () => {
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP *.opencloud.test 127.0.0.1', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] })
-  const admin = await newUser(browser)
+  const alan = await newUser(browser)
   const mary = await newUser(browser)
-  let room, adminFrame
+  let room, alanFrame
   const title = `Built-in IDP ${Date.now() % 100000}`
-  await step('admin starts a meeting', async () => {
-    await login(admin, 'admin', ADMIN_PASSWORD)
-    await admin.locator('#opentalk-topbar-button').click()
-    await admin.getByLabel('Start a meeting now').fill(title)
-    await admin.getByRole('button', { name: 'Start meeting' }).click()
-    await admin.waitForURL(/\/opentalk\/room\//, { timeout: 30000 })
-    room = admin.url().split('/opentalk/room/')[1].split(/[?#/]/)[0]
-    ;({ frame: adminFrame } = await join(admin))
-    ok('admin is in the meeting', room)
+  await step('alan starts a meeting', async () => {
+    await login(alan, 'alan', 'demo')
+    await alan.locator('#opentalk-topbar-button').click()
+    await alan.getByLabel('Start a meeting now').fill(title)
+    await alan.getByRole('button', { name: 'Start meeting' }).click()
+    await alan.waitForURL(/\/opentalk\/room\//, { timeout: 30000 })
+    room = alan.url().split('/opentalk/room/')[1].split(/[?#/]/)[0]
+    ;({ frame: alanFrame } = await join(alan))
+    ok('alan is in the meeting', room)
   })
-  await step('admin finds mary through OpenCloud and invites her', async () => {
-    await admin.locator('#opentalk-invite-toggle').click()
-    await admin.locator('#opentalk-invite-drop input').first().fill('mary')
-    const item = admin.locator('#opentalk-invite-drop [role=listitem]').filter({ hasText: /mary/i }).first()
+  await step('alan finds mary through OpenCloud and invites her', async () => {
+    await alan.locator('#opentalk-invite-toggle').click()
+    await alan.locator('#opentalk-invite-drop input').first().fill('mary')
+    const item = alan.locator('#opentalk-invite-drop [role=listitem]').filter({ hasText: /mary/i }).first()
     await item.waitFor({ timeout: 10000 })
     ok('mary is found although she never used OpenTalk', (await item.innerText()).replace(/\s+/g, ' '))
     await item.getByRole('button', { name: 'Invite' }).click()
-    await admin.getByText(/was invited/).first().waitFor({ timeout: 10000 })
+    await alan.getByText(/was invited/).first().waitFor({ timeout: 10000 })
     ok('invited')
-    await admin.screenshot({ path: `${SHOTS}/bi-01-invite.png` })
-    await admin.keyboard.press('Escape')
+    await alan.screenshot({ path: `${SHOTS}/bi-01-invite.png` })
+    await alan.keyboard.press('Escape')
   })
   await step('mary sees the meeting in her dashboard', async () => {
     await login(mary, 'mary', 'demo')
@@ -78,9 +77,9 @@ async function join(page) {
     guest ? bad('mary signed in automatically', 'guest lobby') : ok('mary signed in automatically')
     await mary.waitForTimeout(6000)
     const names = await frame.evaluate(() => document.body.innerText)
-    ;/admin/i.test(names) ? ok('mary sees admin in the call') : bad('mary sees admin in the call')
-    const back = await adminFrame.evaluate(() => document.body.innerText)
-    ;/mary/i.test(back) ? ok('admin sees mary in the call') : bad('admin sees mary in the call')
+    ;/alan/i.test(names) ? ok('mary sees alan in the call') : bad('mary sees alan in the call')
+    const back = await alanFrame.evaluate(() => document.body.innerText)
+    ;/mary/i.test(back) ? ok('alan sees mary in the call') : bad('alan sees mary in the call')
     await mary.screenshot({ path: `${SHOTS}/bi-03-mary-call.png` })
   })
   await browser.close()
