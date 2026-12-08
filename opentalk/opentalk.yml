@@ -153,7 +153,7 @@ services:
   # Creates the OpenCloud app token of the technical user for the OpenTalk controller. Runs on
   # every start and keeps a token that still works.
   opentalk-opencloud-init:
-    image: ${OC_DOCKER_IMAGE:-opencloudeu/opencloud-rolling}:${OC_DOCKER_TAG:-9.2.0}
+    image: ${OC_DOCKER_IMAGE:-opencloudeu/opencloud-rolling}:${OC_DOCKER_TAG:-9.3.0}
     networks:
       opencloud-net:
     # writes the token for the controller into the opentalk-secrets volume

@@ -26,7 +26,7 @@ services:
         condition: service_completed_successfully
 
   opentalk-idp-clients:
-    image: ${OC_DOCKER_IMAGE:-opencloudeu/opencloud-rolling}:${OC_DOCKER_TAG:-9.2.0}
+    image: ${OC_DOCKER_IMAGE:-opencloudeu/opencloud-rolling}:${OC_DOCKER_TAG:-9.3.0}
     # writes to the config directory of OpenCloud, whatever its owner
     user: "0:0"
     entrypoint: ["/bin/sh", "/opt/opentalk/idp-clients.sh"]
