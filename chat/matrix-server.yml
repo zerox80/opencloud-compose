@@ -6,7 +6,7 @@
 # Leave this file out to use a Matrix server that you run already, see chat/README.md.
 services:
   chat-synapse:
-    image: ${CHAT_SYNAPSE_DOCKER_IMAGE:-ghcr.io/element-hq/synapse}:${CHAT_SYNAPSE_DOCKER_TAG:-v1.166.0}
+    image: ${CHAT_SYNAPSE_DOCKER_IMAGE:-ghcr.io/element-hq/synapse}:${CHAT_SYNAPSE_DOCKER_TAG:-v1.167.0}
     networks:
       opencloud-net:
     entrypoint: ["python3", "/opt/chat/synapse-start.py"]
