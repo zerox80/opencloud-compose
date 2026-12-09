@@ -25,7 +25,7 @@ services:
   # Signs OpenCloud users in at the Matrix server and passes the requests of the Chat app on to it,
   # see config/chat/bridge.mjs.
   chat-bridge:
-    image: ${CHAT_BRIDGE_DOCKER_IMAGE:-node}:${CHAT_BRIDGE_DOCKER_TAG:-24.23.0-alpine}
+    image: ${CHAT_BRIDGE_DOCKER_IMAGE:-node}:${CHAT_BRIDGE_DOCKER_TAG:-24.24.0-alpine}
     networks:
       opencloud-net:
     user: "1000:1000"
